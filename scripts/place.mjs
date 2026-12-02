@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Runs the plugin's commands without Orca.
-import { install, status, summarize, uninstall } from '../skill-placement.mjs'
+import { summarize } from '../skill-placement.mjs'
+import { runTargets } from '../targets.mjs'
 
 const USAGE = 'Usage: node scripts/place.mjs <install|uninstall|status> [--dry-run] [--json] [--home <dir>]'
-const commands = new Map([['install', install], ['uninstall', uninstall], ['status', status]])
 
 function fail(message) {
   console.error(`${message}\n${USAGE}`)
@@ -11,8 +11,7 @@ function fail(message) {
 }
 
 const [command, ...rest] = process.argv.slice(2)
-const run = commands.get(command)
-if (!run) fail(`Unknown command: ${command ?? '(none)'}`)
+if (!['install', 'status', 'uninstall'].includes(command)) fail(`Unknown command: ${command ?? '(none)'}`)
 
 const options = {}
 let json = false
@@ -28,5 +27,5 @@ for (let index = 0; index < rest.length; index += 1) {
   } else fail(`Unknown option: ${flag}`)
 }
 
-const result = run(options)
+const result = await runTargets(command, options)
 console.log(json ? JSON.stringify(result, null, 2) : summarize(result))

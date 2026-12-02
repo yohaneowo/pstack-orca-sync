@@ -71,7 +71,7 @@ This is a stub. pstack is installed at \`${root}\`.
 `
 }
 
-export function install({ home = homedir(), tree = TREE, dryRun = false } = {}) {
+export function install({ home = homedir(), tree = TREE, dryRun = false, agentBundle } = {}) {
   home = resolve(home)
   const target = pstackHome(home)
   const version = readFileSync(join(tree, 'VERSION'), 'utf8').trim()
@@ -114,7 +114,7 @@ export function install({ home = homedir(), tree = TREE, dryRun = false } = {}) 
       if (dryRun) continue
       mkdirSync(dir, { recursive: true })
       const source = readFileSync(join(tree, 'skills', skill, 'SKILL.md'), 'utf8')
-      writeFileSync(join(dir, 'SKILL.md'), stub(skill, source, target))
+      writeFileSync(join(dir, 'SKILL.md'), stub(skill, source, agentBundle ?? target))
       writeFileSync(join(dir, MARKER), `${JSON.stringify({ version })}\n`)
       // Why: Codex ignores `disable-model-invocation`; its own policy file keeps a manual skill manual.
       if (codexPolicy && /^disable-model-invocation:\s*true\s*$/m.test(source)) {
@@ -135,11 +135,11 @@ export function install({ home = homedir(), tree = TREE, dryRun = false } = {}) 
   return { home: target, version, dryRun, agents }
 }
 
-export function refreshInstalled({ home = homedir(), tree = TREE } = {}) {
+export function refreshInstalled({ home = homedir(), tree = TREE, agentBundle } = {}) {
   const installed = join(pstackHome(home), 'VERSION')
   if (entryKind(installed) !== 'file') return null
   if (readFileSync(installed).equals(readFileSync(join(tree, 'VERSION')))) return null
-  return install({ home, tree })
+  return install({ home, tree, agentBundle })
 }
 
 function removeStub(dir) {
@@ -192,15 +192,17 @@ export function status({ home = homedir() } = {}) {
 }
 
 export function summarize(result) {
-  const lines = [`pstack home: ${result.home}${result.version ? ` (${result.version.split('\n')[0]})` : ''}`]
-  if (result.dryRun) lines.unshift('Dry run: nothing was written.')
+  if (result.results) return [...result.results.map(summarize), ...result.skips].join('\n')
+  const suffix = result.label ? ` (${result.label})` : ''
+  const lines = [`pstack home${suffix}: ${result.home}${result.version ? ` (${result.version.split('\n')[0]})` : ''}`]
+  if (result.dryRun) lines.unshift(`Dry run${suffix}: nothing was written.`)
   for (const entry of result.agents) {
-    if (entry.status === 'not-installed') lines.push(`${entry.agent}: agent not found, nothing placed`)
-    else if (entry.status === 'blocked') lines.push(`${entry.agent}: ${entry.root} is not a folder, nothing placed`)
-    else if ('removed' in entry) lines.push(`${entry.agent}: ${entry.removed} skills ${result.dryRun ? 'would be removed' : 'removed'}`)
-    else if (entry.skipped?.length) lines.push(`${entry.agent}: ${entry.placed} skills, kept your own ${entry.skipped.join(', ')}`)
-    else lines.push(`${entry.agent}: ${entry.placed} skills`)
+    if (entry.status === 'not-installed') lines.push(`${entry.agent}${suffix}: agent not found, nothing placed`)
+    else if (entry.status === 'blocked') lines.push(`${entry.agent}${suffix}: ${entry.root} is not a folder, nothing placed`)
+    else if ('removed' in entry) lines.push(`${entry.agent}${suffix}: ${entry.removed} skills ${result.dryRun ? 'would be removed' : 'removed'}`)
+    else if (entry.skipped?.length) lines.push(`${entry.agent}${suffix}: ${entry.placed} skills, kept your own ${entry.skipped.join(', ')}`)
+    else lines.push(`${entry.agent}${suffix}: ${entry.placed} skills`)
   }
-  if (result.keptModels) lines.push(`kept your model choices: ${join(result.home, MODELS_FILE)}`)
+  if (result.keptModels) lines.push(`kept your model choices${suffix}: ${join(result.home, MODELS_FILE)}`)
   return lines.join('\n')
 }

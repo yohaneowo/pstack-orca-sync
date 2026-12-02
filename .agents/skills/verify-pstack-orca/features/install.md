@@ -31,3 +31,5 @@ For the reinstall claim, write any text to `<home>/.pstack-orca-sync/pstack-mode
 - The count follows `tree/skills`. When a source adds or drops a skill, 64 changes: read the expected number from `ls tree/skills`.
 - A relative `--home` is resolved against the current directory, so run from the repository root.
 - Codex stubs go in `.agents/skills`, not `.codex/skills`, although the agent's home folder is `.codex`.
+
+On Windows, the plugin also installs into each eligible WSL default user's home. Run `node --test scripts/refresh.test.mjs` for isolated WSL discovery, placement, refresh and removal checks. The CLI scratch-home drive targets only the supplied home.
