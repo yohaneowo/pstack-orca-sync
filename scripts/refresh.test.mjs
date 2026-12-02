@@ -3,11 +3,13 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, write
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { runTargets } from '../targets.mjs'
+import activate, { deactivate } from '../main.mjs'
+import { distroList, hasRegisteredDistro, runTargets } from '../targets.mjs'
 import { install, refreshInstalled, status, summarize, uninstall } from '../skill-placement.mjs'
 
-test('automatically refreshes an existing install and preserves model and custom skill files', () => {
+test('automatically refreshes an existing install and preserves model and custom skill files', t => {
   const root = mkdtempSync(join(tmpdir(), 'pstack-sync-test-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
   const home = join(root, 'home')
   const workspace = join(root, 'bundle')
   mkdirSync(join(home, '.codex'), { recursive: true })
@@ -67,7 +69,7 @@ test('WSL discovery, native placement, running-only refresh and registered unins
   let running = ''
   const calls = []
   const options = {
-    platform: 'win32', home,
+    platform: 'win32', hasRegisteredDistro: () => true, home,
     async run(args) {
       calls.push(args)
       if (args[0] === '-l') {
@@ -98,7 +100,7 @@ test('WSL discovery, native placement, running-only refresh and registered unins
   writeFileSync(models, 'my choices')
   writeFileSync(join(bundle, 'VERSION'), 'stale')
   calls.length = 0
-  assert.match((await runTargets('refresh', options)).skips[0], /stopped/)
+  assert.equal(summarize(await runTargets('refresh', options)), '')
   assert.deepEqual(calls, [['-l', '--running', '-q']])
   assert.equal(readFileSync(join(bundle, 'VERSION'), 'utf8'), 'stale')
   running = 'Ubuntu'
@@ -118,7 +120,7 @@ test('WSL discovery failures leave host placement usable and empty distros untou
   mkdirSync(join(home, '.codex'))
   const empty = join(home, 'empty-linux-home')
   mkdirSync(empty)
-  const options = { home, platform: 'win32', resolveHome: () => empty }
+  const options = { home, platform: 'win32', hasRegisteredDistro: () => true, resolveHome: () => empty }
   const missing = await runTargets('install', {
     ...options, run: async () => { throw new Error('wsl.exe not found') }
   })
@@ -130,4 +132,115 @@ test('WSL discovery failures leave host placement usable and empty distros untou
   assert.match(summarize(noAgent), /WSL Empty: no agents installed/)
   assert.equal(existsSync(join(empty, '.pstack-orca-sync')), false)
   assert.equal(existsSync(join(home, '.pstack-orca-sync', 'wsl-targets.json')), false)
+})
+for (const encoding of ['utf8', 'utf16le']) {
+  for (const bom of ['', '\uFEFF']) {
+    test(`distro names in ${encoding} ${bom ? 'with' : 'without'} BOM`, () => {
+      const output = Buffer.from(bom + 'Ubuntu\r\n測試\r\n', encoding)
+      assert.deepEqual(distroList(output), ['Ubuntu', '測試'])
+    })
+  }
+}
+
+test('registry probe recognizes a distro subkey and ignores root settings', async () => {
+  const key = String.raw`HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Lxss`
+  const settings = `${key}\r\n    DefaultVersion    REG_DWORD    0x2\r\n`
+  assert.equal(await hasRegisteredDistro(async () => Buffer.from(settings)), false)
+  const distro = `${key}\\{12345678-aaaa-bbbb-cccc-123456789abc}\r\n`
+  assert.equal(await hasRegisteredDistro(async () => Buffer.from(settings + distro)), true)
+})
+
+test('absent WSL never invokes the runner or resolves a WSL home', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'pstack-absent-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  let checks = 0
+  let calls = 0
+  const options = {
+    home, platform: 'win32', dryRun: true,
+    hasRegisteredDistro() { checks++; return false },
+    run() { calls++; throw Error('unexpected WSL call') },
+    resolveHome() { calls++; throw Error('unexpected UNC access') }
+  }
+  assert.equal(summarize(await runTargets('refresh', options)), '')
+  assert.equal(checks, 0)
+  const bundle = join(home, '.pstack-orca-sync')
+  mkdirSync(bundle)
+  writeFileSync(join(bundle, 'wsl-targets.json'), JSON.stringify([{ distro: 'Gone', agentHome: '/root' }]))
+  for (const name of ['install', 'status', 'uninstall']) {
+    assert.match(summarize(await runTargets(name, options)), /WSL: not installed/)
+  }
+  assert.equal(summarize(await runTargets('refresh', options)), '')
+  assert.equal(checks, 4)
+  assert.equal(calls, 0)
+})
+
+test('Install forgets missing distros and cleans recorded homes with no agents', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'pstack-clean-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const linux = join(home, 'linux')
+  const agent = join(linux, '.codex')
+  mkdirSync(agent, { recursive: true })
+  const options = {
+    home, platform: 'win32', hasRegisteredDistro: () => true,
+    run: async args => Buffer.from(args[0] === '-l' ? 'Ubuntu\r\n' : '/root'),
+    resolveHome: () => linux
+  }
+  await runTargets('install', options)
+  const registry = join(home, '.pstack-orca-sync', 'wsl-targets.json')
+  const records = JSON.parse(readFileSync(registry))
+  records.push({ distro: 'Deleted', agentHome: '/root' })
+  writeFileSync(registry, JSON.stringify(records))
+  rmSync(agent, { recursive: true })
+  const skills = join(linux, '.agents', 'skills')
+  const stub = join(skills, 'setup-pstack', 'SKILL.md')
+  const user = join(skills, 'private')
+  mkdirSync(user)
+  writeFileSync(join(user, 'SKILL.md'), 'mine')
+  const models = join(linux, '.pstack-orca-sync', 'pstack-models.md')
+  writeFileSync(models, 'choices')
+  await runTargets('install', { ...options, dryRun: true })
+  assert.deepEqual(JSON.parse(readFileSync(registry)), records)
+  assert.ok(existsSync(stub))
+  assert.match(summarize(await runTargets('install', options)), /codex \(WSL Ubuntu\): [1-9]\d* skills removed/)
+  assert.equal(existsSync(registry), false)
+  assert.equal(existsSync(stub), false)
+  assert.equal(readFileSync(join(user, 'SKILL.md'), 'utf8'), 'mine')
+  assert.equal(readFileSync(models, 'utf8'), 'choices')
+})
+
+test('periodic refresh shares the command queue, recovers from errors and stops on deactivate', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'pstack-timer-'))
+  t.after(() => { deactivate(); rmSync(home, { recursive: true, force: true }) })
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const logs = []
+  const handlers = {}
+  const orca = {
+    host: { call() {} }, log: message => logs.push(message),
+    commands: { register() {} }, panels: { handle(name, handler) { handlers[name] = handler } }
+  }
+  let checks = 0
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  await activate(orca, {
+    intervalMs: 10, platform: 'win32', hostOptions: { home },
+    async targets(action) {
+      if (action === 'refresh') {
+        checks++
+        if (checks === 1) throw Error('discovery failed')
+      } else await gate
+      return { results: [], skips: [] }
+    }
+  })
+  const install = handlers.install({ dryRun: true })
+  await delay(50)
+  assert.equal(checks, 1)
+  release()
+  await install
+  await delay(40)
+  assert.ok(checks > 1)
+  deactivate()
+  const stopped = checks
+  await delay(40)
+  assert.equal(checks, stopped)
+  assert.deepEqual(logs, ['Error: discovery failed'])
 })

@@ -9,17 +9,33 @@ const exec = promisify(execFile)
 const actions = { install, status, uninstall, refresh: refreshInstalled }
 const registryName = 'wsl-targets.json'
 
-function runWsl(args) {
-  const child = exec('wsl.exe', args, { timeout: 15000, windowsHide: true, encoding: 'buffer' })
+function runCommand(command, args) {
+  const child = exec(command, args, { timeout: 15000, windowsHide: true, encoding: 'buffer' })
   child.child.stdin.end()
-  return child.then(({ stdout }) => stdout).catch(error => {
+  return child.then(({ stdout }) => stdout)
+}
+
+const lxss = String.raw`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss`
+export async function hasRegisteredDistro(query = runCommand) {
+  try {
+    const output = await query('reg.exe', ['query', lxss])
+    return /^HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\\{[0-9a-f-]{36}\}\s*$/im.test(output.toString())
+  } catch (error) {
+    if (error.code === 1) return false
+    throw error
+  }
+}
+
+function runWsl(args) {
+  return runCommand('wsl.exe', args).catch(error => {
     if (error.killed) throw new Error('wsl.exe timed out')
     throw new Error(`wsl.exe failed (${error.code ?? error.message})`)
   })
 }
 
 export function distroList(bytes) {
-  return bytes.toString('utf16le').replace(/[\uFEFF\0]/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  const utf16 = (bytes[0] === 0xff && bytes[1] === 0xfe) || bytes.some((byte, i) => i % 2 === 1 && byte === 0)
+  return bytes.toString(utf16 ? 'utf16le' : 'utf8').replace(/[\uFEFF\0]/g, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
 }
 
 function validate(distro, agentHome) {
@@ -68,12 +84,13 @@ function saveRegistry(home, records) {
 
 export async function runTargets(action, options = {}) {
   const { home = homedir(), platform = process.platform, run = runWsl, resolveHome = uncHome, dryRun = false } = options
+  const checkRegistration = options.hasRegisteredDistro ?? hasRegisteredDistro
   const results = []
   const skips = []
   const host = { id: 'host', label: platform === 'win32' ? 'Windows' : platform, writeHome: home, agentHome: home }
-  function apply(target) {
+  function apply(target, operation = action) {
     const agentBundle = target.id === 'host' ? undefined : posix.join(target.agentHome, '.pstack-orca-sync')
-    const result = actions[action]({ ...options, home: target.writeHome, agentBundle })
+    const result = actions[operation]({ ...options, home: target.writeHome, agentBundle })
     if (result) results.push({ ...result, label: platform === 'win32' ? target.label : undefined })
   }
   // Explicit scratch homes are isolated, including on Windows.
@@ -84,23 +101,37 @@ export async function runTargets(action, options = {}) {
       let records = readRegistry(join(pstackHome(home), registryName))
       let targets = records
       let running
-      if (action === 'install') targets = distroList(await run(['-l', '-q'])).map(distro => ({ distro }))
+      if ((action !== 'refresh' || records.length) && !(await checkRegistration())) {
+        if (action !== 'refresh') skips.push('WSL: not installed')
+        targets = []
+      } else if (action === 'install') {
+        const names = distroList(await run(['-l', '-q']))
+        targets = names.map(distro => ({ distro }))
+        const retained = records.filter(record => names.includes(record.distro))
+        if (!dryRun && retained.length !== records.length) saveRegistry(home, retained)
+        records = retained
+      }
       if (action === 'refresh' && targets.length) running = distroList(await run(['-l', '--running', '-q']))
       for (const record of targets) {
         const { distro } = record
         const label = `WSL ${distro}`
         try {
           if (/^docker-desktop(?:-data)?$/i.test(distro)) throw new Error('Docker internal distribution')
-          if (running && !running.includes(distro)) throw new Error('distribution is stopped')
+          if (running && !running.includes(distro)) continue
           let agentHome = record.agentHome
           if (action === 'install') agentHome = (await run(['-d', distro, '--exec', 'sh', '-c', 'printf %s "$HOME"'])).toString()
           validate(distro, agentHome)
           const writeHome = resolveHome(distro, agentHome)
-          if (action === 'install' && !agentRoots(writeHome).some(({ agentHome }) => isAgentFolder(agentHome))) throw new Error('no agents installed')
-          apply({ id: `wsl:${distro}`, label, agentHome, writeHome })
+          let operation = action
+          if (action === 'install' && !agentRoots(writeHome).some(({ agentHome }) => isAgentFolder(agentHome))) {
+            if (!records.some(record => record.distro === distro && record.agentHome === agentHome)) throw new Error('no agents installed')
+            operation = 'uninstall'
+            skips.push(`${label}: no agents installed`)
+          }
+          apply({ id: `wsl:${distro}`, label, agentHome, writeHome }, operation)
           if (!dryRun && ['install', 'uninstall'].includes(action)) {
             records = records.filter(record => record.distro !== distro || record.agentHome !== agentHome)
-            if (action === 'install') records.push({ distro, agentHome })
+            if (operation === 'install') records.push({ distro, agentHome })
             saveRegistry(home, records)
           }
         } catch (error) { skips.push(`${label}: ${error.message.split('\n')[0]}`) }
