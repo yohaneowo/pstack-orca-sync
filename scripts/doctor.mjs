@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Checks an install without writing: each stub must point at a pstack home that has its skill, and carry the installed version.
+// Checks an install without writing: each stub must point at a bundle home that has its skill, and carry the installed version.
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { agentRoots, pstackHome } from '../skill-placement.mjs'
+import { agentRoots, bundleHome, ID } from '../skill-placement.mjs'
 
 const USAGE = 'Usage: node scripts/doctor.mjs --home <dir>'
-const MARKER = '.pstack-orca-sync.json'
+const MARKER = `.${ID}.json`
 const SHOWN = 5
 
 // Why 2: exit code 1 means a broken or stale stub.
@@ -36,7 +36,8 @@ function stubs(root) {
 
 function broken(dir, skill) {
   const text = attempt(() => readFileSync(join(dir, 'SKILL.md'), 'utf8'))
-  const pointed = text?.match(/^This is a stub\. pstack is installed at `([^`\r\n]+)`\./m)?.[1]
+  // Why both wordings: stubs written before the shared-skill convention say "pstack is installed at".
+  const pointed = text?.match(/^This is a stub\. (?:pstack|The full copy) is installed at `([^`\r\n]+)`\./m)?.[1]
   if (!pointed) return 'names no pstack home'
   if (!isFolder(pointed)) return `points at ${pointed}, which does not exist`
   if (attempt(() => statSync(join(pointed, 'skills', skill, 'SKILL.md')).isFile()) !== true) return `${pointed} does not have this skill`
@@ -60,7 +61,7 @@ if (flag !== '--home' || !value || value.startsWith('-') || extra.length) fail('
 const home = resolve(value)
 if (!isFolder(home)) fail(`Not a folder: ${home}`)
 
-const target = pstackHome(home)
+const target = bundleHome(home)
 const installed = clean(attempt(() => readFileSync(join(target, 'VERSION'), 'utf8')))
 console.log(`pstack home: ${target} (${installed.split('\n')[0] || 'no VERSION'})`)
 

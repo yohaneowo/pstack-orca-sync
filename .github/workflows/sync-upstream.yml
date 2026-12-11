@@ -1,4 +1,4 @@
-name: Sync upstream pstack
+name: Sync upstream pstack and mattpocock/skills
 
 on:
   schedule:
@@ -25,51 +25,37 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Check the upstream revision
+      - name: Rebuild the bundle from the latest upstream revisions
         id: revisions
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          current=$(awk '$1 == "cursor/plugins" { print $2 }' tree/VERSION)
-          latest=$(gh api 'repos/cursor/plugins/commits?sha=main&path=pstack&per_page=1' --jq '.[0].sha')
-          matt=$(awk '$1 == "mattpocock/skills" { print $2 }' tree/VERSION)
+          cursor=$(gh api 'repos/cursor/plugins/commits?sha=main&path=pstack&per_page=1' --jq '.[0].sha')
           version=$(node -p "require('./orca-plugin.json').version")
-          for revision in "$current" "$latest" "$matt"; do
-            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-          done
+          [[ "$cursor" =~ ^[0-9a-f]{40}$ ]]
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ "$current" == "$latest" ]] && git show-ref --verify --quiet "refs/tags/v$version"; then
-            echo "pstack is already current at $current (plugin v$version)."
-            exit 0
-          fi
-          echo "release=true" >> "$GITHUB_OUTPUT"
-          echo "cursor=$latest" >> "$GITHUB_OUTPUT"
-          echo "matt=$matt" >> "$GITHUB_OUTPUT"
-
-      - name: Rebuild the bundle from exact public revisions
-        if: steps.revisions.outputs.release == 'true'
-        env:
-          CURSOR_REVISION: ${{ steps.revisions.outputs.cursor }}
-          MATT_REVISION: ${{ steps.revisions.outputs.matt }}
-        run: |
-          set -euo pipefail
-          checkout_source() {
-            local directory=$1 url=$2 revision=$3
-            shift 3
-            git init --quiet "$directory"
-            git -C "$directory" -c core.autocrlf=false sparse-checkout set "$@"
-            git -C "$directory" -c core.autocrlf=false fetch --quiet --depth=1 "$url" "$revision"
-            git -C "$directory" -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
-            test "$(git -C "$directory" rev-parse HEAD)" = "$revision"
-          }
           cursor_path="$RUNNER_TEMP/cursor-plugins"
           matt_path="$RUNNER_TEMP/mattpocock-skills"
-          checkout_source "$cursor_path" https://github.com/cursor/plugins.git "$CURSOR_REVISION" pstack cursor-team-kit
-          checkout_source "$matt_path" https://github.com/mattpocock/skills.git "$MATT_REVISION" skills
+          git init --quiet "$cursor_path"
+          git -C "$cursor_path" -c core.autocrlf=false sparse-checkout set pstack cursor-team-kit
+          git -C "$cursor_path" -c core.autocrlf=false fetch --quiet --depth=1 https://github.com/cursor/plugins.git "$cursor"
+          git -C "$cursor_path" -c core.autocrlf=false checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$cursor_path" rev-parse HEAD)" = "$cursor"
+          # Full history without file contents: build-tree.mjs records the last commit that changed the copied skills.
+          git -c core.autocrlf=false clone --quiet --filter=blob:none --sparse https://github.com/mattpocock/skills.git "$matt_path"
+          git -C "$matt_path" -c core.autocrlf=false sparse-checkout set skills
           node scripts/build-tree.mjs "$cursor_path" "$matt_path"
           node scripts/build-tree.mjs "$cursor_path" "$matt_path" --check
           git diff --check
+          matt=$(awk '$1 == "mattpocock/skills" { print $2 }' tree/VERSION)
+          [[ "$matt" =~ ^[0-9a-f]{40}$ ]]
+          # Why against the tag: a tree change merged to main since the last release also needs one.
+          if git show-ref --verify --quiet "refs/tags/v$version" && git diff --quiet "v$version" -- tree; then
+            echo "pstack is already current at $cursor and mattpocock/skills at $matt (plugin v$version)."
+            exit 0
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
 
       - name: Set the release version
         id: version
@@ -121,13 +107,13 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
+          upstream="$(head -n 1 tree/VERSION), mattpocock/skills $(awk '$1 == "mattpocock/skills" { print substr($2, 1, 7) }' tree/VERSION)"
           git add -- tree orca-plugin.json
           if ! git diff --cached --quiet; then
-            upstream=$(head -n 1 tree/VERSION)
             git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -m "Sync $upstream"
           fi
           git tag "$TAG"
           git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
-          echo "Published $TAG with $(head -n 1 tree/VERSION)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Published $TAG with $upstream." >> "$GITHUB_STEP_SUMMARY"

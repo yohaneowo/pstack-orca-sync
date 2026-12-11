@@ -17,9 +17,20 @@ On Windows, Install also checks WSL distributions for agent folders in the defau
 
 ## Upstream releases
 
-[GitHub Actions](https://github.com/yohaneowo/pstack-orca-sync/actions/workflows/sync-upstream.yml) checks Cursor's pstack source every hour. When its commit changes, the workflow rebuilds the bundled skills, checks the generated tree and Orca manifest, and tests the installer in an isolated home directory. Passing updates increment this plugin's patch version and push a new tag. A failed check leaves the published tag intact. You can run the same check manually from the Actions tab.
+[GitHub Actions](https://github.com/yohaneowo/pstack-orca-sync/actions/workflows/sync-upstream.yml) checks Cursor's pstack source and [mattpocock/skills](https://github.com/mattpocock/skills) every hour. When either changes what this plugin ships, the workflow rebuilds the bundled skills, checks the generated tree and Orca manifest, and tests the installer in an isolated home directory. Passing updates increment this plugin's patch version and push a new tag. A failed check leaves the published tag intact. You can run the same check manually from the Actions tab.
 
-This plugin's version tracks its releases. The pstack version itself lives in [tree/VERSION](tree/VERSION). The five Matt Pocock skills stay at the recorded revision until changed intentionally. GitHub scheduling and the Orca directory can add a delay before an update is available.
+This plugin's version tracks its releases. [tree/VERSION](tree/VERSION) names the pstack version, the `cursor/plugins` commit, and the last `mattpocock/skills` commit that changed the five Matt Pocock skills. A `mattpocock/skills` commit that changes none of them does not cut a release. GitHub scheduling and the Orca directory can add a delay before an update is available.
+
+## Skills shared with other plugins
+
+[grill-me for Orca](https://github.com/yohaneowo/grill-me-orca-sync) also installs `grilling` from mattpocock/skills and follows it on the same hourly schedule. Both plugins follow one convention, so an agent gets exactly one `grilling` with either or both installed. The same rules apply to any skill name both plugins ship.
+
+- A plugin with id `<id>` keeps its full copy in `~/.<id>`. It wants a skill while that folder has `VERSION` and `skills/<name>/SKILL.md`. The ids are `pstack-orca-sync` and `grill-me-orca-sync`.
+- Each entry it places in an agent's skills folder holds a stub `SKILL.md` and the marker `.<id>.json`, which records `{"version": "<that plugin's VERSION>"}`. Both plugins write the same stub text, pointing at `~/.<id>`.
+- Install and update: when the entry already carries the other plugin's marker and that plugin still wants the skill, it is left as it is, and the summary says `uses grilling from <id>`. When that plugin no longer wants it, the entry is replaced. An entry with no marker is yours and is never touched.
+- Remove: an entry the other plugin still wants is handed over at once. The stub is rewritten to point at the other plugin's copy and gets its marker and version, and the summary says `grilling handed to <id>`. Everything else is removed as before.
+
+Inside WSL the same rules apply per distribution, with Linux paths in the stubs.
 
 ## Compatibility
 
@@ -27,7 +38,7 @@ The [Orca adapter](adapter/orca.md) maps Cursor-specific names to Orca operation
 
 ## Rebuild locally
 
-Use checkouts of `cursor/plugins` and `mattpocock/skills` at the commits you want to package.
+Use checkouts of `cursor/plugins` and `mattpocock/skills` at the commits you want to package. Keep the `mattpocock/skills` history: the build records the last commit that changed the copied skills.
 
 ```powershell
 node scripts/build-tree.mjs ../cursor-plugins ../mattpocock-skills
