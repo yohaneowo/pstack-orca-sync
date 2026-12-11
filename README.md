@@ -31,16 +31,22 @@ This plugin's version tracks its releases. [tree/VERSION](tree/VERSION) names th
 - Install and update give the entry to the plugin with the newest copy among this one and the others that want the skill. On a tie the entry stays where it is. Whichever plugin updates first to a newer `grilling` takes the entry, and a plugin that updates late or fails to update cannot take it back with an older copy. When the other plugin serves it, the summary says `uses grilling from <id>`.
 - Remove hands an entry another plugin still wants to that plugin at once, and the summary says `grilling handed to <id>`. If the plugin removed held the newer copy, the agent gets the remaining plugin's own copy, the only one still installed, until that plugin updates.
 - An entry without a marker is yours and is never touched.
-- For a skill marked `disable-model-invocation: true`, the Codex entry also gets `agents/openai.yaml`, so Codex does not start the skill on its own. The marker records that file's SHA-256, and a plugin changes or deletes the file only while it still has that hash. A policy file you added, or one you edited, stays through Install, update and Remove.
+- An entry whose `SKILL.md` is missing is rebuilt by the next Install of either plugin, for the plugin whose copy it should serve.
+- For a skill marked `disable-model-invocation: true`, the Codex entry also gets `agents/openai.yaml`, so Codex does not start the skill on its own. The marker records that file's SHA-256, and a plugin changes or deletes the file only while it still has that hash. A policy file you added, or one you edited, stays through Install, update and Remove, apart from the cases under [Known limitations](#known-limitations).
 - pstack for Orca 0.1.5 and older predate the convention: their markers have no `convention`, and their Remove deletes every entry with their marker. Install and update therefore take over such an entry for a skill both plugins ship, when its `SKILL.md` is a stub, so removing the old release cannot take `grilling` away. Policy files those releases wrote are recognised by their exact text. A stub handed back to such a release keeps the wording its own doctor reads.
 
 Inside WSL the same rules apply per distribution, with Linux paths in the stubs.
 
 `node scripts/doctor.mjs --home <folder>` checks all of this without writing. A bundled skill with no entry, in an agent that is set up, counts as missing. An entry that serves an older copy than another installed plugin has, or that an old release still holds, counts as stale.
 
+## Known limitations
+
+- Install, update and Remove may replace or remove any file inside a skill folder that these plugins manage, including `SKILL.md` and `agents/openai.yaml`, even when you edited it. To customise a skill, copy its folder into your agent's skills folder under another name, and edit the copy.
+- After you remove the plugin that held the newer copy of a shared skill such as `grilling`, the remaining plugin serves its own, older copy until its next update.
+
 ## Compatibility
 
-The [Orca adapter](adapter/orca.md) maps Cursor-specific names to Orca operations. Orca workers can span multiple turns, and some Cursor-only steps may be skipped. Release checks verify the bundle and installation. Actual workflows also depend on the agent, available models, and project.
+The [Orca adapter](adapter/orca.md) maps Cursor-specific names to Orca operations. A call to another skill reads that skill's entry in the agent's own skills folder, so a shared skill such as `grilling` comes from the newest installed copy. Orca workers can span multiple turns, and some Cursor-only steps may be skipped. Release checks verify the bundle and installation. Actual workflows also depend on the agent, available models, and project.
 
 ## Rebuild locally
 

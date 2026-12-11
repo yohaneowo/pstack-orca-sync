@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as ours from '../skill-placement.mjs'
@@ -313,4 +313,83 @@ test('an entry placed by a peer release before the convention is taken over, so 
       for (const dir of entries(home)) assert.equal(existsSync(dir), false)
     }
   }
+})
+
+// What the Orca adapter tells an agent to do for a skill another skill calls: read the entry in its own skills folder,
+// follow it when it is a plugin stub, and read the bundle's copy only when there is no such stub.
+function readCalledSkill(root, name, bundle) {
+  const entry = join(root, name, 'SKILL.md')
+  const text = existsSync(entry) ? readFileSync(entry, 'utf8') : undefined
+  const pointer = text?.includes('This is a stub.') ? ours.stubPointer(text) : null
+  return readFileSync(join(pointer ?? bundle, 'skills', name, 'SKILL.md'), 'utf8')
+}
+
+test('the adapter routes a called skill through the agent\'s entry, so it reads the newer copy during version skew', async t => {
+  const adapter = readFileSync(join(TREE, 'docs', 'harness', 'orca.md'), 'utf8')
+  // The adapter names each agent's skills folder exactly where Install puts the entries, and the stub's first words.
+  for (const { skills } of ours.agentRoots('/h')) assert.ok(adapter.includes(`\`~/${relative('/h', skills).split('\\').join('/')}\``), skills)
+  assert.ok(adapter.includes('`This is a stub.`'))
+  // Every name a bundled skill calls through the Skill tool, and the shared skill itself.
+  const called = new Set([SHARED_NAME])
+  for (const skill of readdirSync(join(TREE, 'skills'))) {
+    const text = readFileSync(join(TREE, 'skills', skill, 'SKILL.md'), 'utf8')
+    for (const line of text.split('\n').filter((line) => /\bSkill tool\b/.test(line))) {
+      for (const [, name] of line.matchAll(/"([a-z0-9-]+)"/g)) if (existsSync(join(TREE, 'skills', name))) called.add(name)
+    }
+  }
+
+  const other = await peer()
+  for (const newer of ['ours', 'peer']) {
+    for (const first of ['ours', 'peer']) {
+      const { root, home } = scratch(t, `shared-route-${newer}-${first}`)
+      const dates = newer === 'ours' ? { ours: NEWER, peer: OLD } : { ours: OLD, peer: NEWER }
+      const runs = {
+        ours: () => ours.install({ home, tree: tree(root, 'mine', { date: dates.ours }) }),
+        peer: () => other.install({ home, tree: tree(root, 'theirs', { date: dates.peer, from: null }) })
+      }
+      runs[first]()
+      runs[first === 'ours' ? 'peer' : 'ours']()
+      const mine = join(home, `.${ID}`)
+      for (const agentRoot of [join(home, '.claude', 'skills'), join(home, '.agents', 'skills')]) {
+        for (const name of called) {
+          const read = readCalledSkill(agentRoot, name, mine)
+          if (name === SHARED_NAME) assert.match(read, new RegExp(`Text from ${NEWER}`), `${newer} newer, ${first} first, ${agentRoot}`)
+          else assert.equal(read, readFileSync(join(mine, 'skills', name, 'SKILL.md'), 'utf8'))
+        }
+      }
+      // Reading the bundle directly, as the adapter used to say, gets the older copy whenever ours is the older one.
+      if (newer === 'peer') assert.match(readFileSync(join(mine, 'skills', SHARED_NAME, 'SKILL.md'), 'utf8'), new RegExp(`Text from ${OLD}`))
+      assert.equal(doctor(home).status, 0)
+    }
+  }
+})
+
+test('Install rebuilds a shared entry the other plugin holds when its SKILL.md is gone', async t => {
+  const { root, home } = scratch(t, 'shared-rebuild')
+  const other = await peer()
+  const mine = tree(root, 'mine', { date: NEW })
+  // The same copy on both sides: the peer placed the entry first, so it keeps it.
+  other.install({ home, tree: tree(root, 'theirs', { date: NEW, from: null }) })
+  ours.install({ home, tree: mine })
+  served(home, PEER, NEW)
+
+  const [claude] = entries(home)
+  rmSync(join(claude, 'SKILL.md'))
+  const checked = doctor(home)
+  assert.equal(checked.status, 1)
+  assert.match(checked.output, new RegExp(`${PEER}'s entry has no SKILL\.md: ${SHARED_NAME}`))
+  assert.match(checked.output, new RegExp(`Run the ${ours.LABEL} installer again`))
+
+  // This plugin's Install puts it back, still for the peer that holds it.
+  assert.match(ours.summarize(ours.install({ home, tree: mine })), new RegExp(`uses grilling from ${PEER}`))
+  served(home, PEER, NEW)
+  assert.equal(doctor(home).status, 0)
+
+  // An entry of a release before the convention that lost its SKILL.md is taken over and rebuilt.
+  const legacyHome = scratch(t, 'shared-rebuild-legacy').home
+  legacyPeer(legacyHome)
+  rmSync(join(entries(legacyHome)[0], 'SKILL.md'))
+  ours.install({ home: legacyHome })
+  served(legacyHome, ID)
+  assert.equal(doctor(legacyHome).status, 0)
 })

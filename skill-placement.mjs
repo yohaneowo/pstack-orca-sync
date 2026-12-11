@@ -221,7 +221,11 @@ function server(home, tree, dir, skill, owner) {
   const peers = PEERS.filter((id) => wants(home, id, skill)).map((id) => ({ id, revision: revisionIn(bundleHome(home, id), skill) }))
   const current = peers.find(({ id }) => id === owner)
   if (!current) return newest([ours, ...peers]).id
-  if (isLegacy(dir, owner)) return stubPointer(readText(join(dir, 'SKILL.md'))) ? ID : owner
+  // Why a missing SKILL.md is taken over too: that release has nothing left to serve there, and its installer may never run again.
+  if (isLegacy(dir, owner)) {
+    const text = readText(join(dir, 'SKILL.md'))
+    return text === undefined || stubPointer(text) ? ID : owner
+  }
   return newest([current, ours, ...peers.filter((peer) => peer !== current)]).id
 }
 
@@ -273,7 +277,9 @@ export function install({ home = homedir(), tree = TREE, dryRun = false, agentBu
       if (serving !== ID) {
         // A peer's copy is newer, or its live entry already gives the agent this skill: the entry is the peer's.
         shared.push({ skill, owner: serving })
-        if (!dryRun && serving !== owner) placeFor(dir, skill, serving, { home, agentBundle, codexPolicy, replaces: owner })
+        // Why rebuild a peer's entry whose SKILL.md is gone: only that peer's Install would, and the agent must not wait for it.
+        const gone = entryKind(join(dir, 'SKILL.md')) === 'none'
+        if (!dryRun && (serving !== owner || gone)) placeFor(dir, skill, serving, { home, agentBundle, codexPolicy, replaces: owner })
         continue
       }
       // Ours, absent, left behind by a peer that no longer wants it, or holding an older copy.

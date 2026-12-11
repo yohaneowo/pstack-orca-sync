@@ -26,7 +26,9 @@ function attempt(read) {
 const clean = (version) => (typeof version === 'string' ? version.replace(/\r\n/g, '\n').trim() : '')
 
 function broken(dir, skill, id) {
-  const pointed = stubPointer(attempt(() => readFileSync(join(dir, 'SKILL.md'), 'utf8')))
+  const text = attempt(() => readFileSync(join(dir, 'SKILL.md'), 'utf8'))
+  if (text === undefined) return 'has no SKILL.md'
+  const pointed = stubPointer(text)
   if (!pointed) return `names no ${id === ID ? LABEL : id} home`
   if (!isFolder(pointed)) return `points at ${pointed}, which does not exist`
   if (attempt(() => statSync(join(pointed, 'skills', skill, 'SKILL.md')).isFile()) !== true) return `${pointed} does not have this skill`
@@ -104,6 +106,7 @@ for (const { agent, agentHome, skills: root } of agentRoots(home)) {
   }
 }
 if (bad) {
-  console.log('Run the installer again to fix broken, stale or missing entries.')
+  // Why either installer: each one rebuilds a missing entry or stub for whichever plugin should serve it.
+  console.log(`Run the ${LABEL} installer again to fix broken, stale or missing entries.`)
   process.exitCode = 1
 }
