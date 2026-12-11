@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
+import { REVISIONS, skillDigest } from "../skill-placement.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = process.argv[2] && !process.argv[2].startsWith("--") ? resolvePath(process.argv[2]) : undefined;
@@ -154,6 +155,9 @@ function render() {
   }
   const version = JSON.parse(readFileSync(join(PSTACK, "plugin.json"), "utf8")).version;
   const head = (repo) => execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  // Why the last commit that changed the copied files: other mattpocock/skills commits change nothing here and must not cut a release.
+  const lastChange = (repo, paths, format = "%H") =>
+    execFileSync("git", ["-C", repo, "log", "-1", `--format=${format}`, "HEAD", "--", ...paths], { encoding: "utf8" }).trim();
   for (const source of MATT_SKILLS) {
     const name = source.split("/")[1];
     if (skills.includes(name)) {
@@ -164,6 +168,29 @@ function render() {
     for (const path of walk(dir)) files.set(`skills/${name}/${relative(dir, path).split("\\").join("/")}`, readFileSync(path));
   }
   files.set("LICENSE.mattpocock-skills", readFileSync(join(MATT, "LICENSE")));
+  // Why per skill: a plugin that shares a skill with pstack compares these to decide whose copy an agent gets.
+  const revisions = {};
+  for (const source of MATT_SKILLS) {
+    const name = source.split("/")[1];
+    const [commit, date] = lastChange(MATT, [`skills/${source}`], "%H %cI").split(" ");
+    const prefix = `skills/${name}/`;
+    const own = [...files].filter(([path]) => path.startsWith(prefix)).map(([path, bytes]) => [path.slice(prefix.length), bytes]);
+    revisions[name] = { repository: "mattpocock/skills", commit, date: new Date(date).toISOString(), sha256: skillDigest(own) };
+  }
+  files.set(REVISIONS, Buffer.from(`${JSON.stringify(revisions, null, 2)}
+`));
+  // A copied skill that calls another through the Skill tool needs that skill in the tree too.
+  for (const source of MATT_SKILLS) {
+    const text = readFileSync(join(MATT, "skills", source, "SKILL.md"), "utf8");
+    for (const line of text.split("\n").filter((line) => /\bSkill tool\b/.test(line))) {
+      for (const [, name] of line.matchAll(/"([a-z0-9-]+)"/g)) {
+        if (!skills.includes(name) && !MATT_SKILLS.some((path) => path.endsWith(`/${name}`)) && !TEAM_KIT_SKILLS.includes(name)) {
+          console.log(`FAIL ${source} calls the ${name} skill, which is not in the tree`);
+          process.exit(1);
+        }
+      }
+    }
+  }
   // pstack runs these before each commit; they come from cursor-team-kit in the same checkout as pstack.
   for (const name of TEAM_KIT_SKILLS) {
     if (has(files, `skills/${name}`)) {
@@ -174,7 +201,7 @@ function render() {
     for (const path of walk(dir)) files.set(`skills/${name}/${relative(dir, path).split("\\").join("/")}`, readFileSync(path));
   }
   files.set("LICENSE.cursor-team-kit", readFileSync(join(SOURCE, "cursor-team-kit", "LICENSE")));
-  files.set("VERSION", Buffer.from(`pstack ${version}\ncursor/plugins ${head(SOURCE)}\nmattpocock/skills ${head(MATT)}\n`));
+  files.set("VERSION", Buffer.from(`pstack ${version}\ncursor/plugins ${head(SOURCE)}\nmattpocock/skills ${lastChange(MATT, [...MATT_SKILLS.map((path) => `skills/${path}`), "LICENSE"])}\n`));
   return files;
 }
 

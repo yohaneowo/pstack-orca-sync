@@ -30,7 +30,7 @@ Ready means the command printed a path. Keep it; every later command takes it. T
 node scripts/doctor.mjs --home <scratch home>
 ```
 
-It writes nothing. Exit 0 with `0 broken, 0 stale` on every line means the install in that home is consistent. Exit 1 names what is wrong. Exit 2 means the arguments were wrong. Before driving anything, also confirm the tree matches its sources when both source checkouts are at hand:
+It writes nothing. Exit 0 with `0 broken, 0 stale, 0 missing` on every line means the install in that home is consistent. Exit 1 names what is wrong. Exit 2 means the arguments were wrong. Before driving anything, also confirm the tree matches its sources when both source checkouts are at hand:
 
 ```text
 node scripts/build-tree.mjs <cursor/plugins checkout> <mattpocock/skills checkout> --check

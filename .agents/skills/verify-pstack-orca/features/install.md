@@ -5,7 +5,7 @@ Copies `tree/` to `<home>/.pstack-orca-sync` and writes one stub folder per skil
 ## Sub-features
 
 - Only agents whose home folder exists get stubs. The summary line for the others says `agent not found, nothing placed`.
-- Each stub folder holds `SKILL.md` and `.pstack-orca-sync.json`. For Codex, a skill marked `disable-model-invocation: true` also gets `agents/openai.yaml`.
+- Each stub folder holds `SKILL.md` and `.pstack-orca-sync.json`. For Codex, a skill marked `disable-model-invocation: true` also gets `agents/openai.yaml`, whose hash the marker records. A policy file the user added or edited is never changed or deleted.
 - Each stub names the pstack home by absolute path, with forward slashes.
 - Reinstalling replaces the copy and the stubs, and leaves `<home>/.pstack-orca-sync/pstack-models.md` byte for byte as it was.
 - `--dry-run` reports the same counts and writes nothing.
@@ -32,4 +32,4 @@ For the reinstall claim, write any text to `<home>/.pstack-orca-sync/pstack-mode
 - A relative `--home` is resolved against the current directory, so run from the repository root.
 - Codex stubs go in `.agents/skills`, not `.codex/skills`, although the agent's home folder is `.codex`.
 
-On Windows, the plugin also installs into each eligible WSL default user's home. Run `node --test scripts/refresh.test.mjs` for isolated WSL discovery, placement, refresh and removal checks. The CLI scratch-home drive targets only the supplied home.
+On Windows, the plugin also installs into each eligible WSL default user's home. Run `node --test scripts/*.test.mjs` for isolated WSL discovery, placement, refresh and removal checks. The CLI scratch-home drive targets only the supplied home.

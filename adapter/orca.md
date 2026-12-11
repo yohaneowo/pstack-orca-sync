@@ -10,6 +10,10 @@ Work that another agent hands back goes to an Orca worker. Searching and reading
 - A subagent that only searches or reads (`readonly: true` explorers, lookups, "find where X is defined") is yours. Use your own subagent tool if you have one. Otherwise do the search yourself in this turn.
 - Use the bundled **orca-cli** skill for worktrees, terminals, and a handoff where nothing comes back.
 
+## Running a skill
+
+To run a skill by name, read `<skills>/<name>/SKILL.md` first. `<skills>` is your agent's own skills folder: `~/.claude/skills` for Claude Code, `~/.agents/skills` for Codex, `~/.gemini/config/skills` for Antigravity, `~/.cursor/skills` for Cursor, `~/.grok/skills` for Grok. When that file is a stub, one that says `This is a stub.` and names where the full copy is installed, follow it to that copy. When it is a full skill, the user's own, follow it as it is. Do not go straight to `<pstack>/skills/<name>/SKILL.md`: another plugin, such as grill-me for Orca, can install a newer copy of a skill pstack also ships, such as `grilling`, and the stub in `<skills>` points at whichever copy is newest, while a skill the user put there replaces pstack's own. Either way the call follows the same text as running the skill directly. Read `<pstack>/skills/<name>/SKILL.md` only when that file is missing or your agent has no skills folder listed above.
+
 ## Tools
 
 | Cursor | Orca |
@@ -18,9 +22,9 @@ Work that another agent hands back goes to an Orca worker. Searching and reading
 | `Task` that only searches or reads | Your own subagent tool, or do it yourself. See the one rule. |
 | `AskQuestion` | Your agent's own question tool. With none, ask in plain text. |
 | Open a todolist, or copy steps into the todolist tool | Your agent's own todo tool. With none, keep the list in your reply and update it at each phase. |
-| Run another pstack skill (`/name` or "the **name** skill") | Read `<pstack>/skills/<name>/SKILL.md` and follow it. When you tell the user to type it, write the name in the form their agent uses, such as `/name`. |
-| The **create-skill** skill, Cursor's built-in for authoring a `SKILL.md` | Read `<pstack>/skills/writing-for-agents/SKILL.md` and follow it. It ships with this install. |
-| `/deslop` from the `cursor-team-kit` plugin | Read `<pstack>/skills/deslop/SKILL.md` and follow it. It ships with this install. |
+| Run another pstack skill (`/name` or "the **name** skill") | Run it as in Running a skill. When you tell the user to type it, write the name in the form their agent uses, such as `/name`. |
+| The **create-skill** skill, Cursor's built-in for authoring a `SKILL.md` | Run the **writing-for-agents** skill as in Running a skill. It ships with this install. |
+| `/deslop` from the `cursor-team-kit` plugin | Run the **deslop** skill as in Running a skill. It ships with this install. |
 | `control-ui` from `cursor-team-kit`, "the control skill" for a web, IDE or Electron surface | The project's own verification skill first: a skill named `verify-<app>` in the repository's skills folders. With none, Orca's built-in browser through the bundled **orca-cli** skill for a web page, and the bundled **orca-computer-use** skill for a native window. Say which one you used. |
 | `control-cli` from `cursor-team-kit`, "the control skill" for a CLI or TUI | The project's own verification skill first. With none, an Orca terminal through the bundled **orca-cli** skill: create it with the command under test, send one input at a time, wait for it to go idle, and read the screen. Do not use `tmux`. |
 | Cursor's `/loop` command | Your agent's own loop command if it has one, such as `/loop` in Claude Code. Otherwise say so, do as much as one turn allows, and tell the user what to send to continue. |
@@ -126,11 +130,11 @@ Each `--worktree new-child` or `new-top-level` start leaves a worktree and a bra
 | --- | --- |
 | A "sub-agent" that looks something up, with or without "a fresh context window" | Yours. See the one rule. |
 | The "background agent" in `research` | Your own background subagent if you have one. Otherwise an Orca worker whose spec is the question, the primary-sources rule, and the file to write. |
-| "Call the Skill tool with `<name>`" | Read `<pstack>/skills/<name>/SKILL.md` and follow it. With no such folder, that skill is not part of this install. Say so and go on. |
+| "Call the Skill tool with `<name>`" | Run it as in Running a skill. When neither file exists, that skill is not part of this install. Say so and go on. |
 | `GLOSSARY.md` and ADRs | Read them when the repository has them. Do not create them. |
 
 Where they meet pstack:
 
-- Run `grilling` before a build when the request leaves decisions open. Hand the settled decisions to `poteto-mode`.
+- Run `grilling`, as in Running a skill, before a build when the request leaves decisions open. Hand the settled decisions to `poteto-mode`.
 - `diagnosing-bugs` finds the cause of a hard bug. The Bug fix playbook then delegates the fix, verifies it, and orders the commits.
 - When `poteto-mode` splits work across workers, cut each slice through every layer it needs, so that it can be verified on its own.

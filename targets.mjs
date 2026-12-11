@@ -3,7 +3,7 @@ import { accessSync, mkdirSync, readFileSync, renameSync, statSync, rmSync, writ
 import { homedir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import { promisify } from 'node:util'
-import { agentRoots, install, pstackHome, refreshInstalled, status, uninstall } from './skill-placement.mjs'
+import { agentRoots, bundleHome, ID, install, refreshInstalled, status, uninstall } from './skill-placement.mjs'
 
 const exec = promisify(execFile)
 const actions = { install, status, uninstall, refresh: refreshInstalled }
@@ -72,12 +72,12 @@ function readRegistry(file) {
 }
 
 function saveRegistry(home, records) {
-  const file = join(pstackHome(home), registryName)
+  const file = join(bundleHome(home), registryName)
   if (!records.length) {
     rmSync(file, { force: true })
     return
   }
-  mkdirSync(pstackHome(home), { recursive: true })
+  mkdirSync(bundleHome(home), { recursive: true })
   writeFileSync(file + '.next', JSON.stringify(records, null, 2) + '\n')
   renameSync(file + '.next', file)
 }
@@ -89,7 +89,7 @@ export async function runTargets(action, options = {}) {
   const skips = []
   const host = { id: 'host', label: platform === 'win32' ? 'Windows' : platform, writeHome: home, agentHome: home }
   function apply(target, operation = action) {
-    const agentBundle = target.id === 'host' ? undefined : posix.join(target.agentHome, '.pstack-orca-sync')
+    const agentBundle = target.id === 'host' ? undefined : posix.join(target.agentHome, `.${ID}`)
     const result = actions[operation]({ ...options, home: target.writeHome, agentBundle })
     if (result) results.push({ ...result, label: platform === 'win32' ? target.label : undefined })
   }
@@ -98,7 +98,7 @@ export async function runTargets(action, options = {}) {
   if (action !== 'refresh' && action !== 'uninstall') apply(host)
   if (useWsl) {
     try {
-      let records = readRegistry(join(pstackHome(home), registryName))
+      let records = readRegistry(join(bundleHome(home), registryName))
       let targets = records
       let running
       if ((action !== 'refresh' || records.length) && !(await checkRegistration())) {

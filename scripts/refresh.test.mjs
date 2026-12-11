@@ -244,3 +244,93 @@ test('periodic refresh shares the command queue, recovers from errors and stops 
   assert.equal(checks, stopped)
   assert.deepEqual(logs, ['Error: discovery failed'])
 })
+
+// A stand-in for another plugin that follows the shared-skill convention: its bundle home holds VERSION and its skills.
+function fakePeer(home, { id = 'grill-me-orca-sync', version = 'mattpocock/skills peer\n', skills = { grilling: '' } } = {}) {
+  const bundle = join(home, `.${id}`)
+  for (const [skill, extra] of Object.entries(skills)) {
+    mkdirSync(join(bundle, 'skills', skill), { recursive: true })
+    writeFileSync(join(bundle, 'skills', skill, 'SKILL.md'), `---\nname: ${skill}\ndescription: peer copy\n${extra}---\n\nPeer text.\n`)
+  }
+  // Why a later date than any real copy: the peer holds the newer copy, so ours relies on its entry.
+  const revision = { repository: 'mattpocock/skills', commit: 'f'.repeat(40), date: '2099-01-01T00:00:00.000Z', sha256: 'f'.repeat(64) }
+  writeFileSync(join(bundle, 'revisions.json'), JSON.stringify(Object.fromEntries(Object.keys(skills).map((skill) => [skill, revision]))))
+  writeFileSync(join(bundle, 'VERSION'), version)
+  return bundle
+}
+
+test('a skill shared with a peer plugin: relied on, handed over on remove, taken back when orphaned', t => {
+  const home = mkdtempSync(join(tmpdir(), 'pstack-shared-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  for (const agent of ['.claude', '.codex']) mkdirSync(join(home, agent))
+  const claude = join(home, '.claude', 'skills', 'grilling')
+  const codex = join(home, '.agents', 'skills', 'grilling')
+  const ours = '.pstack-orca-sync.json'
+  const theirs = '.grill-me-orca-sync.json'
+
+  // We install first and own grilling; the peer comes later and relies on our entry.
+  install({ home })
+  assert.ok(existsSync(join(claude, ours)))
+  const peer = fakePeer(home, { skills: { grilling: 'disable-model-invocation: true\n' } })
+
+  // Remove while the peer still wants grilling: the entry is handed over, not deleted.
+  assert.match(summarize(uninstall({ home, dryRun: true })), /grilling would be handed to grill-me-orca-sync/)
+  assert.ok(existsSync(join(claude, ours)))
+  const removed = uninstall({ home })
+  assert.match(summarize(removed), /claude: \d+ skills removed, grilling handed to grill-me-orca-sync/)
+  for (const dir of [claude, codex]) {
+    assert.equal(existsSync(join(dir, ours)), false)
+    const marker = JSON.parse(readFileSync(join(dir, theirs), 'utf8'))
+    assert.equal(marker.version, 'mattpocock/skills peer')
+    assert.equal(marker.convention, 1)
+    assert.ok(readFileSync(join(dir, 'SKILL.md'), 'utf8').includes(`installed at \`${peer.split('\\').join('/')}\``))
+  }
+  assert.match(readFileSync(join(codex, 'agents', 'openai.yaml'), 'utf8'), /allow_implicit_invocation: false/)
+  assert.equal(existsSync(join(claude, 'agents')), false)
+  assert.equal(existsSync(join(home, '.claude', 'skills', 'setup-pstack')), false)
+
+  // Installing again leaves the peer's entry exactly as it is and says it relies on it.
+  const before = readFileSync(join(claude, 'SKILL.md'))
+  const again = install({ home })
+  assert.match(summarize(again), /claude: \d+ skills, uses grilling from grill-me-orca-sync/)
+  assert.ok(readFileSync(join(claude, 'SKILL.md')).equals(before))
+  assert.equal(existsSync(join(claude, ours)), false)
+  assert.deepEqual(status({ home }).agents[0].shared, [{ skill: 'grilling', owner: 'grill-me-orca-sync' }])
+  // Remove never touches an entry the peer owns.
+  assert.doesNotMatch(summarize(uninstall({ home, dryRun: true })), /grilling/)
+
+  // A peer entry whose plugin is gone is taken back, so the agent is never left with a broken stub.
+  rmSync(peer, { recursive: true })
+  install({ home })
+  for (const dir of [claude, codex]) {
+    assert.ok(existsSync(join(dir, ours)))
+    assert.equal(existsSync(join(dir, theirs)), false)
+    assert.ok(readFileSync(join(dir, 'SKILL.md'), 'utf8').includes('/.pstack-orca-sync`'))
+  }
+  assert.equal(existsSync(join(codex, 'agents')), false)
+
+  // With no peer wanting it, remove deletes the entry as before.
+  uninstall({ home })
+  assert.equal(existsSync(claude), false)
+  assert.equal(existsSync(codex), false)
+})
+
+test('WSL handover names the peer bundle by its Linux path', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'pstack-wsl-shared-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const linux = join(root, 'fake-unc')
+  const home = join(root, 'host')
+  mkdirSync(join(linux, '.claude'), { recursive: true })
+  const options = {
+    platform: 'win32', hasRegisteredDistro: () => true, home,
+    run: async args => args[0] === '-l' ? Buffer.from('Ubuntu', 'utf16le') : Buffer.from('/home/lee'),
+    resolveHome: () => linux
+  }
+  await runTargets('install', options)
+  fakePeer(linux)
+  await runTargets('uninstall', options)
+  const text = readFileSync(join(linux, '.claude', 'skills', 'grilling', 'SKILL.md'), 'utf8')
+  assert.ok(text.includes('installed at `/home/lee/.grill-me-orca-sync`'))
+  assert.doesNotMatch(text, /[A-Z]:\/|\\/i)
+  assert.ok(existsSync(join(linux, '.claude', 'skills', 'grilling', '.grill-me-orca-sync.json')))
+})
