@@ -316,12 +316,13 @@ test('an entry placed by a peer release before the convention is taken over, so 
 })
 
 // What the Orca adapter tells an agent to do for a skill another skill calls: read the entry in its own skills folder,
-// follow it when it is a plugin stub, and read the bundle's copy only when there is no such stub.
+// follow it when it is a plugin stub, use it as it is when it is a full skill, and read the bundle's copy only when there is none.
 function readCalledSkill(root, name, bundle) {
   const entry = join(root, name, 'SKILL.md')
-  const text = existsSync(entry) ? readFileSync(entry, 'utf8') : undefined
-  const pointer = text?.includes('This is a stub.') ? ours.stubPointer(text) : null
-  return readFileSync(join(pointer ?? bundle, 'skills', name, 'SKILL.md'), 'utf8')
+  if (!existsSync(entry)) return readFileSync(join(bundle, 'skills', name, 'SKILL.md'), 'utf8')
+  const text = readFileSync(entry, 'utf8')
+  const pointer = text.includes('This is a stub.') ? ours.stubPointer(text) : null
+  return pointer ? readFileSync(join(pointer, 'skills', name, 'SKILL.md'), 'utf8') : text
 }
 
 test('the adapter routes a called skill through the agent\'s entry, so it reads the newer copy during version skew', async t => {
@@ -392,4 +393,117 @@ test('Install rebuilds a shared entry the other plugin holds when its SKILL.md i
   ours.install({ home: legacyHome })
   served(legacyHome, ID)
   assert.equal(doctor(legacyHome).status, 0)
+})
+
+test('the adapter uses a full skill of the user\'s own in the agent\'s folder, so a call reads what a direct run reads', async t => {
+  const adapter = readFileSync(join(TREE, 'docs', 'harness', 'orca.md'), 'utf8')
+  assert.ok(adapter.includes('When it is a full skill, the user\'s own, follow it as it is.'))
+  assert.ok(!adapter.includes('is not such a stub'))
+  const own = `---\nname: ${SHARED_NAME}\ndescription: My own interview.\n---\n\nUse only my checklist.\n`
+  const other = await peer()
+  for (const first of ['ours', 'peer']) {
+    const { root, home } = scratch(t, `shared-own-${first}`)
+    for (const dir of entries(home)) {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'SKILL.md'), own)
+    }
+    const runs = { ours: () => ours.install({ home }), peer: () => other.install({ home, tree: tree(root, 'theirs', { date: NEWER, from: null }) }) }
+    runs[first]()
+    runs[first === 'ours' ? 'peer' : 'ours']()
+    for (const dir of entries(home)) {
+      assert.equal(readFileSync(join(dir, 'SKILL.md'), 'utf8'), own)
+      assert.equal(readCalledSkill(join(dir, '..'), SHARED_NAME, join(home, `.${ID}`)), own)
+    }
+    assert.equal(doctor(home).status, 0)
+  }
+  // With no entry at all, the call falls back to the bundle's copy.
+  const { home } = scratch(t, 'shared-own-none')
+  ours.install({ home })
+  const [claude] = entries(home)
+  rmSync(claude, { recursive: true })
+  assert.equal(readCalledSkill(join(claude, '..'), SHARED_NAME, join(home, `.${ID}`)), readFileSync(join(TREE, 'skills', SHARED_NAME, 'SKILL.md'), 'utf8'))
+})
+
+test('a copy of an entry under another name keeps its marker but is the user\'s: Install and Remove leave it', async t => {
+  const other = await peer()
+  for (const holder of ['ours', 'peer']) {
+    const { root, home } = scratch(t, `shared-copy-${holder}`)
+    const theirs = tree(root, 'theirs', { date: NEW, from: null })
+    const runs = { ours: () => ours.install({ home }), peer: () => other.install({ home, tree: theirs }) }
+    runs[holder]()
+    const [claude] = entries(home)
+    const copy = join(claude, '..', `my-${SHARED_NAME}`)
+    cpSync(claude, copy, { recursive: true })
+    assert.ok(existsSync(join(copy, markerOf(holder === 'ours' ? ID : PEER))))
+    const mine = `---\nname: my-${SHARED_NAME}\ndescription: My own interview.\n---\n\nOnly my checklist.\n`
+    writeFileSync(join(copy, 'SKILL.md'), mine)
+    const before = readdirSync(copy).sort()
+
+    runs[holder]()
+    runs[holder === 'ours' ? 'peer' : 'ours']()
+    assert.equal(readFileSync(join(copy, 'SKILL.md'), 'utf8'), mine)
+    const checked = doctor(home)
+    assert.equal(checked.status, 0, checked.output)
+    assert.doesNotMatch(checked.output, new RegExp(`my-${SHARED_NAME}`))
+    ours.uninstall({ home })
+    other.uninstall({ home, tree: theirs })
+    assert.deepEqual(readdirSync(copy).sort(), before)
+    assert.equal(readFileSync(join(copy, 'SKILL.md'), 'utf8'), mine)
+  }
+  // A marker from a release that records no skill name still counts as that plugin's entry.
+  const { home } = scratch(t, 'shared-copy-unnamed')
+  ours.install({ home })
+  const [claude] = entries(home)
+  const marker = join(claude, markerOf(ID))
+  const { skill, ...unnamed } = JSON.parse(readFileSync(marker, 'utf8'))
+  assert.equal(skill, SHARED_NAME)
+  writeFileSync(marker, `${JSON.stringify(unnamed)}\n`)
+  assert.equal(ours.ownerOf(claude), ID)
+  ours.uninstall({ home })
+  assert.equal(existsSync(claude), false)
+})
+
+test('after the home folder moves, either plugin\'s Install re-points the shared entry at the copy in the new home', async t => {
+  const other = await peer()
+  for (const [holder, repairer] of [['ours', 'peer'], ['peer', 'ours']]) {
+    const { root } = scratch(t, `shared-moved-${holder}`)
+    const original = join(root, 'original')
+    const restored = join(root, 'restored')
+    for (const agent of ['.claude', '.codex']) mkdirSync(join(original, agent), { recursive: true })
+    const theirs = tree(root, 'theirs', { date: NEW, from: null })
+    const mine = tree(root, 'mine', { date: NEW })
+    const runs = { ours: (home) => ours.install({ home, tree: mine }), peer: (home) => other.install({ home, tree: theirs }) }
+    const ids = { ours: ID, peer: PEER }
+    runs[holder](original)
+    runs[repairer](original)
+    served(original, ids[holder], NEW)
+
+    cpSync(original, restored, { recursive: true })
+    rmSync(original, { recursive: true })
+    const checked = doctor(restored)
+    assert.equal(checked.status, 1)
+    assert.match(checked.output, /points at .+original.+, which does not exist/)
+
+    runs[repairer](restored)
+    served(restored, ids[holder], NEW)
+    // Our other stubs are ours alone to repair; the shared entry no longer shows up as broken.
+    if (repairer === 'peer') {
+      assert.doesNotMatch(doctor(restored).output, new RegExp(`${PEER}'s entry`))
+      runs.ours(restored)
+    }
+    assert.equal(doctor(restored).status, 0)
+  }
+  // The holder's copy did not come along: the other plugin takes the entry over with its own.
+  const { root } = scratch(t, 'shared-moved-gone')
+  const original = join(root, 'original')
+  const restored = join(root, 'restored')
+  for (const agent of ['.claude', '.codex']) mkdirSync(join(original, agent), { recursive: true })
+  other.install({ home: original, tree: tree(root, 'theirs', { date: NEW, from: null }) })
+  ours.install({ home: original, tree: tree(root, 'mine', { date: NEW }) })
+  served(original, PEER, NEW)
+  cpSync(original, restored, { recursive: true })
+  rmSync(join(restored, `.${PEER}`), { recursive: true })
+  ours.install({ home: restored, tree: join(root, 'mine') })
+  served(restored, ID, NEW)
+  assert.equal(doctor(restored).status, 0)
 })

@@ -27,11 +27,11 @@ This plugin's version tracks its releases. [tree/VERSION](tree/VERSION) names th
 
 - A plugin with id `<id>` keeps its full copy in `~/.<id>`. It wants a skill while that folder has `VERSION` and `skills/<name>/SKILL.md`. The ids are `pstack-orca-sync` and `grill-me-orca-sync`.
 - `~/.<id>/revisions.json` records, for each skill from mattpocock/skills, the last upstream commit that changed it, that commit's date and a SHA-256 of the skill folder. A copy is newer when its commit date is later. Two copies with the same hash are the same copy. Two different copies with the same date are ordered by hash, so both plugins always pick the same one. A copy with no record counts as oldest.
-- Each entry in an agent's skills folder holds a stub `SKILL.md` that points at one plugin's `~/.<id>`, and that plugin's marker `.<id>.json`: `{"version": "<its VERSION>", "convention": 1, "policy": <hash or null>}`. Either plugin can write the entry for the other: the stub text is the same.
+- Each entry in an agent's skills folder holds a stub `SKILL.md` that points at one plugin's `~/.<id>`, and that plugin's marker `.<id>.json`: `{"version": "<its VERSION>", "convention": 1, "skill": "<name>", "policy": <hash or null>}`. Either plugin can write the entry for the other: the stub text is the same.
 - Install and update give the entry to the plugin with the newest copy among this one and the others that want the skill. On a tie the entry stays where it is. Whichever plugin updates first to a newer `grilling` takes the entry, and a plugin that updates late or fails to update cannot take it back with an older copy. When the other plugin serves it, the summary says `uses grilling from <id>`.
 - Remove hands an entry another plugin still wants to that plugin at once, and the summary says `grilling handed to <id>`. If the plugin removed held the newer copy, the agent gets the remaining plugin's own copy, the only one still installed, until that plugin updates.
-- An entry without a marker is yours and is never touched.
-- An entry whose `SKILL.md` is missing is rebuilt by the next Install of either plugin, for the plugin whose copy it should serve.
+- An entry without a marker is yours and is never touched. So is a folder whose marker records another skill name, such as a copy of an entry under a new name.
+- An entry whose `SKILL.md` is missing, or whose stub points at another folder than that plugin's `~/.<id>`, such as after the home folder moved or was restored elsewhere, is rebuilt by the next Install of either plugin, for the plugin whose copy it should serve.
 - For a skill marked `disable-model-invocation: true`, the Codex entry also gets `agents/openai.yaml`, so Codex does not start the skill on its own. The marker records that file's SHA-256, and a plugin changes or deletes the file only while it still has that hash. A policy file you added, or one you edited, stays through Install, update and Remove, apart from the cases under [Known limitations](#known-limitations).
 - pstack for Orca 0.1.5 and older predate the convention: their markers have no `convention`, and their Remove deletes every entry with their marker. Install and update therefore take over such an entry for a skill both plugins ship, when its `SKILL.md` is a stub, so removing the old release cannot take `grilling` away. Policy files those releases wrote are recognised by their exact text. A stub handed back to such a release keeps the wording its own doctor reads.
 
@@ -41,12 +41,12 @@ Inside WSL the same rules apply per distribution, with Linux paths in the stubs.
 
 ## Known limitations
 
-- Install, update and Remove may replace or remove any file inside a skill folder that these plugins manage, including `SKILL.md` and `agents/openai.yaml`, even when you edited it. To customise a skill, copy its folder into your agent's skills folder under another name, and edit the copy.
+- Install, update and Remove may replace or remove any file inside a skill folder that these plugins manage, including `SKILL.md` and `agents/openai.yaml`, even when you edited it. To customise a skill, copy its full folder from `~/.pstack-orca-sync/skills/<name>` into your agent's skills folder, rename the folder and the `name` in its frontmatter, and edit the copy. Write each link that starts with `../`, such as the one to the Orca adapter, as its full path under `~/.pstack-orca-sync`. Do not copy the entry already in the agent's skills folder: it is only a stub, and its hidden marker belongs with the plugin's own entry.
 - After you remove the plugin that held the newer copy of a shared skill such as `grilling`, the remaining plugin serves its own, older copy until its next update.
 
 ## Compatibility
 
-The [Orca adapter](adapter/orca.md) maps Cursor-specific names to Orca operations. A call to another skill reads that skill's entry in the agent's own skills folder, so a shared skill such as `grilling` comes from the newest installed copy. Orca workers can span multiple turns, and some Cursor-only steps may be skipped. Release checks verify the bundle and installation. Actual workflows also depend on the agent, available models, and project.
+The [Orca adapter](adapter/orca.md) maps Cursor-specific names to Orca operations. A call to another skill reads that skill's entry in the agent's own skills folder, so a shared skill such as `grilling` comes from the newest installed copy, and a skill of your own with the same name is used as it is. Orca workers can span multiple turns, and some Cursor-only steps may be skipped. Release checks verify the bundle and installation. Actual workflows also depend on the agent, available models, and project.
 
 ## Rebuild locally
 

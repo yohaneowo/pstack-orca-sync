@@ -8,6 +8,7 @@
 - Install takes such an entry over when grill-me's copy is older, gone, or no longer has the skill; and hands its own entry to grill-me when grill-me's copy is newer.
 - Uninstall hands an entry it owns to grill-me when grill-me still wants it: the stub points at `<home>/.grill-me-orca-sync`, the marker is `.grill-me-orca-sync.json` with grill-me's VERSION, and the summary says `grilling handed to grill-me-orca-sync`.
 - Uninstall never touches an entry grill-me owns.
+- Install rebuilds an entry grill-me owns when its `SKILL.md` is gone or its stub points anywhere but `<home>/.grill-me-orca-sync`, such as after the home folder was copied to a new path. The entry stays grill-me's.
 
 ## How to get to it (user POV)
 

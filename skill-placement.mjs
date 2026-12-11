@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, posix, resolve } from 'node:path'
+import { basename, dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // The only lines that differ from grill-me-orca-sync's copy of this file.
@@ -89,14 +89,22 @@ export function skillDigest(files) {
   return hash.digest('hex')
 }
 
+const markerData = (dir, id) => readJson(join(dir, markerOf(id))) ?? {}
+
 // The plugin whose marker a folder holds, or null for an entry that belongs to the user.
+// Why the recorded skill: a folder the user copied from an entry carries its marker, and that copy is theirs, not ours to delete.
 export function ownerOf(dir) {
   if (entryKind(dir) !== 'dir') return null
-  return [ID, ...PEERS].find((id) => entryKind(join(dir, markerOf(id))) === 'file') ?? null
+  return (
+    [ID, ...PEERS].find((id) => {
+      if (entryKind(join(dir, markerOf(id))) !== 'file') return false
+      const { skill } = markerData(dir, id)
+      return typeof skill !== 'string' || skill === basename(dir)
+    }) ?? null
+  )
 }
 
 const isOurs = (dir) => ownerOf(dir) === ID
-const markerData = (dir, id) => readJson(join(dir, markerOf(id))) ?? {}
 export const isLegacy = (dir, id) => markerData(dir, id).convention === undefined
 export const stubPointer = (text) => text?.match(STUB_LINE)?.[1] ?? null
 
@@ -180,7 +188,7 @@ function place(dir, skill, { id, bundle, pointer, codexPolicy, replaces }) {
     rmSync(policyPath, { force: true })
     removeIfEmpty(join(dir, 'agents'))
   }
-  writeFileSync(join(dir, markerOf(id)), `${JSON.stringify({ version, convention: CONVENTION, policy })}\n`)
+  writeFileSync(join(dir, markerOf(id)), `${JSON.stringify({ version, convention: CONVENTION, skill, policy })}\n`)
   if (replaces && replaces !== id) rmSync(join(dir, markerOf(replaces)), { force: true })
 }
 
@@ -277,9 +285,12 @@ export function install({ home = homedir(), tree = TREE, dryRun = false, agentBu
       if (serving !== ID) {
         // A peer's copy is newer, or its live entry already gives the agent this skill: the entry is the peer's.
         shared.push({ skill, owner: serving })
-        // Why rebuild a peer's entry whose SKILL.md is gone: only that peer's Install would, and the agent must not wait for it.
-        const gone = entryKind(join(dir, 'SKILL.md')) === 'none'
-        if (!dryRun && (serving !== owner || gone)) placeFor(dir, skill, serving, { home, agentBundle, codexPolicy, replaces: owner })
+        // Why rebuild a peer's entry that lost its SKILL.md, or whose stub names another path because the home folder moved or
+        // was restored elsewhere: only that peer's Install would, and the agent must not wait for it.
+        const text = readText(join(dir, 'SKILL.md'))
+        const pointer = stubPointer(text)
+        const moved = pointer !== null && pointer !== forward(peerPointer(home, serving, agentBundle))
+        if (!dryRun && (serving !== owner || text === undefined || moved)) placeFor(dir, skill, serving, { home, agentBundle, codexPolicy, replaces: owner })
         continue
       }
       // Ours, absent, left behind by a peer that no longer wants it, or holding an older copy.
