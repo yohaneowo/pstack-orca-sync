@@ -92,7 +92,7 @@ jobs:
           dist="orca-server-$ORCA_VERSION-linux-x64"
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/$dist/bin/orca-ide" plugin validate . --json
-          node --test scripts/refresh.test.mjs
+          node --test scripts/*.test.mjs
           test_home=$(mktemp -d)
           mkdir -p "$test_home/.claude" "$test_home/.codex"
           node scripts/place.mjs install --home "$test_home"

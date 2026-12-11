@@ -1,11 +1,11 @@
 # Skills shared with grill-me for Orca
 
-`grilling` ships in both pstack-orca-sync and grill-me-orca-sync. With both installed, each agent has exactly one `grilling` entry, and removing either plugin leaves the other's working. The rules are in the README under "Skills shared with other plugins".
+`grilling` ships in both pstack-orca-sync and grill-me-orca-sync. With both installed, each agent has exactly one `grilling` entry, it serves the newer of the two copies, and removing either plugin leaves the other's working. The rules are in the README under "Skills shared with other plugins".
 
 ## Sub-features
 
-- Install skips an entry that holds `.grill-me-orca-sync.json` while `<home>/.grill-me-orca-sync/VERSION` and `<home>/.grill-me-orca-sync/skills/grilling/SKILL.md` exist. The summary says `uses grilling from grill-me-orca-sync`, and the entry is byte for byte unchanged.
-- Install replaces such an entry when the grill-me copy is gone or no longer has the skill.
+- Install leaves an entry that holds `.grill-me-orca-sync.json` alone while grill-me wants the skill (`<home>/.grill-me-orca-sync/VERSION` and `skills/grilling/SKILL.md` exist) and its copy is at least as new as ours by `revisions.json`. The summary says `uses grilling from grill-me-orca-sync`, and the entry is byte for byte unchanged.
+- Install takes such an entry over when grill-me's copy is older, gone, or no longer has the skill; and hands its own entry to grill-me when grill-me's copy is newer.
 - Uninstall hands an entry it owns to grill-me when grill-me still wants it: the stub points at `<home>/.grill-me-orca-sync`, the marker is `.grill-me-orca-sync.json` with grill-me's VERSION, and the summary says `grilling handed to grill-me-orca-sync`.
 - Uninstall never touches an entry grill-me owns.
 
@@ -31,4 +31,5 @@ Proof: grill-me's install prints `uses grilling from pstack-orca-sync`; `both.tx
 
 ## Gotchas
 
-- Without a grill-me checkout, `scripts/refresh.test.mjs` covers the same rules against a fake grill-me bundle.
+- Without a grill-me checkout, `scripts/shared-skills.test.mjs` covers the same rules by running this repo's installer with the plugin ids swapped as grill-me, including copies of different dates, a release before the convention, and Codex policy files.
+- To try newer and older copies with the real CLIs, copy a checkout, change `tree/skills/grilling/SKILL.md`, and set that skill's `date` and `sha256` in `tree/revisions.json` and a new last line in `tree/VERSION`.

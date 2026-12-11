@@ -1,0 +1,32 @@
+{
+  "grilling": {
+    "repository": "mattpocock/skills",
+    "commit": "1fffdf0c54d934d4cde43044cdf7477ec5284dfd",
+    "date": "2026-12-09T09:28:51.000Z",
+    "sha256": "c26d2d30a6259e50ec29f15ad760b1dca245ed2df1154f5ba69f3c6a1a8fd17f"
+  },
+  "writing-for-agents": {
+    "repository": "mattpocock/skills",
+    "commit": "321658273cb1d20b76026717d027d505790106d4",
+    "date": "2026-08-19T10:03:37.000Z",
+    "sha256": "9a62bb1ce37c7045519b29722bdfae4e40064f52ab31a391e0db2be1ce3f5587"
+  },
+  "diagnosing-bugs": {
+    "repository": "mattpocock/skills",
+    "commit": "f3fc5632f401156837ee3872f14fe33ccf1024ea",
+    "date": "2026-10-07T10:22:44.000Z",
+    "sha256": "4f9fac605bc862bf542e5215a66cd445108e291c88c075016f653c0934bd3853"
+  },
+  "research": {
+    "repository": "mattpocock/skills",
+    "commit": "7739eaed7f8f3915437a8def198a6d0d7206dbc7",
+    "date": "2026-10-29T10:24:04.000Z",
+    "sha256": "2be1394f8f72b07881e0324e11b3b6e3c65684c587865df032f241ca6f4bcdef"
+  },
+  "wizard": {
+    "repository": "mattpocock/skills",
+    "commit": "e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1",
+    "date": "2026-12-04T09:06:56.000Z",
+    "sha256": "28d28b9e62a9a134715a0affe80ef6dd99cd4dcaeeacaca5786b1f87b44acff2"
+  }
+}

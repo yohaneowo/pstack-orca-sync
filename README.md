@@ -23,14 +23,20 @@ This plugin's version tracks its releases. [tree/VERSION](tree/VERSION) names th
 
 ## Skills shared with other plugins
 
-[grill-me for Orca](https://github.com/yohaneowo/grill-me-orca-sync) also installs `grilling` from mattpocock/skills and follows it on the same hourly schedule. Both plugins follow one convention, so an agent gets exactly one `grilling` with either or both installed. The same rules apply to any skill name both plugins ship.
+[grill-me for Orca](https://github.com/yohaneowo/grill-me-orca-sync) also installs `grilling` from mattpocock/skills. The two plugins release and update on their own schedules, so for a while one can hold a newer `grilling` than the other. Both follow one convention: with either or both installed, each agent gets exactly one `grilling`, and it serves the newest copy the installed plugins have. The same rules apply to any skill both plugins ship.
 
 - A plugin with id `<id>` keeps its full copy in `~/.<id>`. It wants a skill while that folder has `VERSION` and `skills/<name>/SKILL.md`. The ids are `pstack-orca-sync` and `grill-me-orca-sync`.
-- Each entry it places in an agent's skills folder holds a stub `SKILL.md` and the marker `.<id>.json`, which records `{"version": "<that plugin's VERSION>"}`. Both plugins write the same stub text, pointing at `~/.<id>`.
-- Install and update: when the entry already carries the other plugin's marker and that plugin still wants the skill, it is left as it is, and the summary says `uses grilling from <id>`. When that plugin no longer wants it, the entry is replaced. An entry with no marker is yours and is never touched.
-- Remove: an entry the other plugin still wants is handed over at once. The stub is rewritten to point at the other plugin's copy and gets its marker and version, and the summary says `grilling handed to <id>`. Everything else is removed as before.
+- `~/.<id>/revisions.json` records, for each skill from mattpocock/skills, the last upstream commit that changed it, that commit's date and a SHA-256 of the skill folder. A copy is newer when its commit date is later. Two copies with the same hash are the same copy. Two different copies with the same date are ordered by hash, so both plugins always pick the same one. A copy with no record counts as oldest.
+- Each entry in an agent's skills folder holds a stub `SKILL.md` that points at one plugin's `~/.<id>`, and that plugin's marker `.<id>.json`: `{"version": "<its VERSION>", "convention": 1, "policy": <hash or null>}`. Either plugin can write the entry for the other: the stub text is the same.
+- Install and update give the entry to the plugin with the newest copy among this one and the others that want the skill. On a tie the entry stays where it is. Whichever plugin updates first to a newer `grilling` takes the entry, and a plugin that updates late or fails to update cannot take it back with an older copy. When the other plugin serves it, the summary says `uses grilling from <id>`.
+- Remove hands an entry another plugin still wants to that plugin at once, and the summary says `grilling handed to <id>`. If the plugin removed held the newer copy, the agent gets the remaining plugin's own copy, the only one still installed, until that plugin updates.
+- An entry without a marker is yours and is never touched.
+- For a skill marked `disable-model-invocation: true`, the Codex entry also gets `agents/openai.yaml`, so Codex does not start the skill on its own. The marker records that file's SHA-256, and a plugin changes or deletes the file only while it still has that hash. A policy file you added, or one you edited, stays through Install, update and Remove.
+- pstack for Orca 0.1.5 and older predate the convention: their markers have no `convention`, and their Remove deletes every entry with their marker. Install and update therefore take over such an entry for a skill both plugins ship, when its `SKILL.md` is a stub, so removing the old release cannot take `grilling` away. Policy files those releases wrote are recognised by their exact text. A stub handed back to such a release keeps the wording its own doctor reads.
 
 Inside WSL the same rules apply per distribution, with Linux paths in the stubs.
+
+`node scripts/doctor.mjs --home <folder>` checks all of this without writing. A bundled skill with no entry, in an agent that is set up, counts as missing. An entry that serves an older copy than another installed plugin has, or that an old release still holds, counts as stale.
 
 ## Compatibility
 
@@ -43,6 +49,7 @@ Use checkouts of `cursor/plugins` and `mattpocock/skills` at the commits you wan
 ```powershell
 node scripts/build-tree.mjs ../cursor-plugins ../mattpocock-skills
 node scripts/build-tree.mjs ../cursor-plugins ../mattpocock-skills --check
+node --test scripts/*.test.mjs
 orca plugin validate . --json
 ```
 

@@ -4,7 +4,7 @@ Removes the stubs and the copy that install wrote, and nothing else.
 
 ## Sub-features
 
-- Removes only folders that hold the `.pstack-orca-sync.json` marker, and inside them only the files install wrote. A file the user added inside a stub folder stays, and so does the folder.
+- Removes only folders that hold the `.pstack-orca-sync.json` marker, and inside them only the files install wrote. A file the user added inside a stub folder stays, and so does the folder. That includes `agents/openai.yaml` when its hash is not the one the marker records.
 - Removes the skills folders install had to create, when they end up empty.
 - Removes the generated entries of `<home>/.pstack-orca-sync` and keeps `pstack-models.md`. The summary says `kept your model choices: <path>`.
 - `--dry-run` reports what would be removed and writes nothing.

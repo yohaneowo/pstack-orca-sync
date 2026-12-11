@@ -1,21 +1,31 @@
 // Places the bundle on this machine: one full copy in the bundle home, and one stub per skill in each agent's skills folder.
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // The only lines that differ from grill-me-orca-sync's copy of this file.
 export const ID = 'pstack-orca-sync'
-const LABEL = 'pstack'
+export const LABEL = 'pstack'
 const KEPT_FILE = 'pstack-models.md'
 const KEPT_NOTE = 'kept your model choices'
-// Plugins that follow the shared-skill convention in the README. A skill both install is placed once, by whichever came first.
+// Plugins that follow the shared-skill convention in the README. A skill both install is placed once and serves the newer copy.
 export const PEERS = ['grill-me-orca-sync']
 
 const TREE = join(dirname(fileURLToPath(import.meta.url)), 'tree')
 const markerOf = (id) => `.${id}.json`
 const MARKER = markerOf(ID)
 const CODEX_POLICY = join('agents', 'openai.yaml')
+const POLICY_TEXT = 'policy:\n  allow_implicit_invocation: false\n'
+// Each shared skill's upstream commit, its date and a hash of its folder, so two plugins can tell which copy is newer.
+export const REVISIONS = 'revisions.json'
+// Markers without this field come from releases that delete every entry carrying their marker on Remove (pstack-orca-sync 0.1.5 and older).
+const CONVENTION = 1
+// Both wordings: stubs written before the shared-skill convention say "pstack is installed at".
+const STUB_LINE = /^This is a stub\. (?:pstack|The full copy) is installed at `([^`\r\n]+)`\./m
+// Why: a release before the convention (its bundle has no revisions) checks its stubs for its own wording.
+const OLD_WORDING = { 'pstack-orca-sync': 'pstack' }
 
 // Same global skill folders Orca's own skill installer uses for these agents.
 export function agentRoots(home = homedir()) {
@@ -33,9 +43,10 @@ export function bundleHome(home = homedir(), id = ID) {
 }
 
 const forward = (path) => path.split('\\').join('/')
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
 // Why lstat: a link, even a dangling one, is the user's own entry and must not be followed or replaced.
-function entryKind(path) {
+export function entryKind(path) {
   try {
     const stat = lstatSync(path)
     return stat.isSymbolicLink() ? 'link' : stat.isDirectory() ? 'dir' : 'file'
@@ -44,7 +55,7 @@ function entryKind(path) {
   }
 }
 
-function isFolder(path) {
+export function isFolder(path) {
   try {
     return statSync(path).isDirectory()
   } catch {
@@ -52,18 +63,66 @@ function isFolder(path) {
   }
 }
 
+function readText(path) {
+  try {
+    return readFileSync(path, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
+function readJson(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+// The hash a revision records: every file of the skill folder, by path, so both plugins get the same value for the same copy.
+export function skillDigest(files) {
+  const hash = createHash('sha256')
+  for (const [path, bytes] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    hash.update(`${path}\n${bytes.length}\n`)
+    hash.update(bytes)
+  }
+  return hash.digest('hex')
+}
+
 // The plugin whose marker a folder holds, or null for an entry that belongs to the user.
-function ownerOf(dir) {
+export function ownerOf(dir) {
   if (entryKind(dir) !== 'dir') return null
   return [ID, ...PEERS].find((id) => entryKind(join(dir, markerOf(id))) === 'file') ?? null
 }
 
 const isOurs = (dir) => ownerOf(dir) === ID
+const markerData = (dir, id) => readJson(join(dir, markerOf(id))) ?? {}
+export const isLegacy = (dir, id) => markerData(dir, id).convention === undefined
+export const stubPointer = (text) => text?.match(STUB_LINE)?.[1] ?? null
 
 // A plugin wants a skill while its bundle home has a VERSION and that skill.
-function wants(home, id, skill) {
+export function wants(home, id, skill) {
   const bundle = bundleHome(home, id)
   return entryKind(join(bundle, 'VERSION')) === 'file' && entryKind(join(bundle, 'skills', skill, 'SKILL.md')) === 'file'
+}
+
+// The revision a bundle folder records for a skill, or null when it records none (releases before the convention).
+export function revisionIn(bundle, skill) {
+  const record = readJson(join(bundle, REVISIONS))?.[skill]
+  if (typeof record?.date !== 'string' || Number.isNaN(Date.parse(record.date)) || !/^[0-9a-f]{64}$/.test(record.sha256 ?? '')) return null
+  return record
+}
+
+// Above 0 when `a` is newer. Why the hash breaks ties: both plugins must pick the same copy, and the same copy is never newer.
+export function compareRevisions(a, b) {
+  if (!a || !b) return a ? 1 : b ? -1 : 0
+  if (a.sha256 === b.sha256) return 0
+  return Date.parse(a.date) - Date.parse(b.date) || (a.sha256 < b.sha256 ? -1 : 1)
+}
+
+// Of the candidates, the one with the newest copy; on a tie the earlier one, so an entry does not change hands for nothing.
+function newest(candidates) {
+  return candidates.reduce((best, next) => (compareRevisions(next.revision, best.revision) > 0 ? next : best))
 }
 
 function removeIfEmpty(dir) {
@@ -75,7 +134,7 @@ function removeIfEmpty(dir) {
 }
 
 // Every plugin following the convention writes this same stub, so one plugin can write it for another.
-function stub(skill, source, target) {
+function stub(skill, source, target, holder = 'The full copy') {
   const frontmatter = source.match(/^---\r?\n[\s\S]*?\r?\n---/)?.[0]
   if (!frontmatter) throw new Error(`skills/${skill}/SKILL.md has no frontmatter`)
   const root = forward(target)
@@ -83,30 +142,46 @@ function stub(skill, source, target) {
 
 # ${skill}
 
-This is a stub. The full copy is installed at \`${root}\`.
+This is a stub. ${holder} is installed at \`${root}\`.
 
 1. Read \`${root}/docs/harness/orca.md\` once per session.
 2. Read \`${root}/skills/${skill}/SKILL.md\` in full and follow it. Relative links in that file resolve from its own folder.
 `
 }
 
-// Writes the entry for `skill` as plugin `id` would: stub, marker with that plugin's version, Codex policy.
-// Why only the marker of `replaces` goes: two plugins placing a new entry at once must leave a marker, never none.
+// Why a recorded hash: a policy file is the plugins' only while it is exactly what a plugin wrote; anything else is the user's.
+// Releases before the convention recorded nothing and always wrote POLICY_TEXT.
+function policyIsPlaced(dir, marker) {
+  const path = join(dir, CODEX_POLICY)
+  if (entryKind(path) !== 'file') return false
+  const hash = sha256(readFileSync(path))
+  return marker.convention === undefined ? hash === sha256(POLICY_TEXT) : marker.policy === hash
+}
+
+// Writes the entry for `skill` as plugin `id` would: stub, Codex policy, then the marker with that plugin's version.
+// Why only the marker of `replaces` goes, and last: two plugins placing a new entry at once must leave a marker, never none.
 function place(dir, skill, { id, bundle, pointer, codexPolicy, replaces }) {
   const version = readFileSync(join(bundle, 'VERSION'), 'utf8').trim()
   const source = readFileSync(join(bundle, 'skills', skill, 'SKILL.md'), 'utf8')
+  const placed = replaces ? policyIsPlaced(dir, markerData(dir, replaces)) : false
+  const policyPath = join(dir, CODEX_POLICY)
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'SKILL.md'), stub(skill, source, pointer))
-  writeFileSync(join(dir, markerOf(id)), `${JSON.stringify({ version })}\n`)
-  if (replaces && replaces !== id) rmSync(join(dir, markerOf(replaces)), { force: true })
+  const old = entryKind(join(bundle, REVISIONS)) === 'none' ? OLD_WORDING[id] : undefined
+  writeFileSync(join(dir, 'SKILL.md'), stub(skill, source, pointer, old))
+  let policy = null
   // Why: Codex ignores `disable-model-invocation`; its own policy file keeps a manual skill manual.
   if (codexPolicy && /^disable-model-invocation:\s*true\s*$/m.test(source)) {
-    mkdirSync(join(dir, 'agents'), { recursive: true })
-    writeFileSync(join(dir, CODEX_POLICY), 'policy:\n  allow_implicit_invocation: false\n')
-  } else {
-    rmSync(join(dir, CODEX_POLICY), { force: true })
+    if (placed || entryKind(policyPath) === 'none') {
+      mkdirSync(join(dir, 'agents'), { recursive: true })
+      writeFileSync(policyPath, POLICY_TEXT)
+      policy = sha256(POLICY_TEXT)
+    }
+  } else if (placed) {
+    rmSync(policyPath, { force: true })
     removeIfEmpty(join(dir, 'agents'))
   }
+  writeFileSync(join(dir, markerOf(id)), `${JSON.stringify({ version, convention: CONVENTION, policy })}\n`)
+  if (replaces && replaces !== id) rmSync(join(dir, markerOf(replaces)), { force: true })
 }
 
 // Why the Linux path: inside WSL the stub must name the peer's bundle as the distribution sees it.
@@ -114,21 +189,40 @@ function peerPointer(home, id, agentBundle) {
   return agentBundle ? posix.join(posix.dirname(agentBundle), `.${id}`) : bundleHome(home, id)
 }
 
+const placeFor = (dir, skill, id, { home, agentBundle, codexPolicy, replaces }) =>
+  place(dir, skill, { id, bundle: bundleHome(home, id), pointer: peerPointer(home, id, agentBundle), codexPolicy, replaces })
+
 function removeStub(dir) {
-  for (const file of ['SKILL.md', MARKER, CODEX_POLICY]) rmSync(join(dir, file), { force: true })
+  const placed = policyIsPlaced(dir, markerData(dir, ID))
+  for (const file of ['SKILL.md', MARKER]) rmSync(join(dir, file), { force: true })
+  if (placed) rmSync(join(dir, CODEX_POLICY), { force: true })
   removeIfEmpty(join(dir, 'agents'))
   removeIfEmpty(dir)
 }
 
+// The peer that should get an entry we give up: of those still wanting the skill, the one with the newest copy.
+function heir(home, skill) {
+  const wanting = PEERS.filter((id) => wants(home, id, skill)).map((id) => ({ id, revision: revisionIn(bundleHome(home, id), skill) }))
+  return wanting.length ? newest(wanting).id : null
+}
+
 // Gives up an entry we own. Why hand over: a peer that still wants the skill must not be left without it.
 function release(dir, skill, { home, agentBundle, codexPolicy }) {
-  const peer = PEERS.find((id) => wants(home, id, skill))
-  if (!peer) {
-    removeStub(dir)
-    return null
-  }
-  place(dir, skill, { id: peer, bundle: bundleHome(home, peer), pointer: peerPointer(home, peer, agentBundle), codexPolicy, replaces: ID })
+  const peer = heir(home, skill)
+  if (!peer) removeStub(dir)
+  else placeFor(dir, skill, peer, { home, agentBundle, codexPolicy, replaces: ID })
   return peer
+}
+
+// Which plugin's copy an entry should serve: the newest one among us and the peers that want the skill.
+// Why a pre-convention peer entry is taken over: that release's Remove would delete it while we still rely on it.
+function server(home, tree, dir, skill, owner) {
+  const ours = { id: ID, revision: revisionIn(tree, skill) }
+  const peers = PEERS.filter((id) => wants(home, id, skill)).map((id) => ({ id, revision: revisionIn(bundleHome(home, id), skill) }))
+  const current = peers.find(({ id }) => id === owner)
+  if (!current) return newest([ours, ...peers]).id
+  if (isLegacy(dir, owner)) return stubPointer(readText(join(dir, 'SKILL.md'))) ? ID : owner
+  return newest([current, ours, ...peers.filter((peer) => peer !== current)]).id
 }
 
 export function install({ home = homedir(), tree = TREE, dryRun = false, agentBundle } = {}) {
@@ -138,12 +232,15 @@ export function install({ home = homedir(), tree = TREE, dryRun = false, agentBu
   const skills = readdirSync(join(tree, 'skills'))
   if (!dryRun) {
     mkdirSync(target, { recursive: true })
+    // Why revisions go first and come back last: a copy that fails halfway must not claim the newer revision.
+    rmSync(join(target, REVISIONS), { force: true })
     // Why entry by entry: files the user keeps beside these, such as pstack's model choices, must survive a copy that fails halfway.
     for (const name of readdirSync(tree)) {
-      if (name === 'VERSION') continue
+      if (name === 'VERSION' || name === REVISIONS) continue
       rmSync(join(target, name), { recursive: true, force: true })
       cpSync(join(tree, name), join(target, name), { recursive: true })
     }
+    if (entryKind(join(tree, REVISIONS)) === 'file') cpSync(join(tree, REVISIONS), join(target, REVISIONS))
   }
   const agents = []
   for (const { agent, agentHome, skills: root, codexPolicy } of agentRoots(home)) {
@@ -167,17 +264,19 @@ export function install({ home = homedir(), tree = TREE, dryRun = false, agentBu
     for (const skill of skills) {
       const dir = join(root, skill)
       const owner = ownerOf(dir)
-      // Why: a peer's live entry already gives the agent this skill; we rely on it and leave it alone.
-      if (owner && owner !== ID && wants(home, owner, skill)) {
-        shared.push({ skill, owner })
-        continue
-      }
       // Why: anything already there without a marker is the user's own; never overwrite it.
       if (entryKind(dir) !== 'none' && !owner) {
         skipped.push(skill)
         continue
       }
-      // Ours, absent, or left behind by a peer that no longer wants it.
+      const serving = server(home, tree, dir, skill, owner)
+      if (serving !== ID) {
+        // A peer's copy is newer, or its live entry already gives the agent this skill: the entry is the peer's.
+        shared.push({ skill, owner: serving })
+        if (!dryRun && serving !== owner) placeFor(dir, skill, serving, { home, agentBundle, codexPolicy, replaces: owner })
+        continue
+      }
+      // Ours, absent, left behind by a peer that no longer wants it, or holding an older copy.
       placed += 1
       if (dryRun) continue
       place(dir, skill, { id: ID, bundle: tree, pointer: agentBundle ?? target, codexPolicy, replaces: owner })
@@ -209,7 +308,7 @@ export function uninstall({ home = homedir(), tree = TREE, dryRun = false, agent
       const dir = join(root, name)
       if (!isOurs(dir)) continue
       // Why file by file: a note the user added inside a stub folder is theirs, so the folder stays if it is not empty.
-      const peer = dryRun ? PEERS.find((id) => wants(home, id, name)) : release(dir, name, { home, agentBundle, codexPolicy })
+      const peer = dryRun ? heir(home, name) : release(dir, name, { home, agentBundle, codexPolicy })
       if (peer) handedOver.push({ skill: name, owner: peer })
       else removed += 1
     }

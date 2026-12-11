@@ -252,6 +252,9 @@ function fakePeer(home, { id = 'grill-me-orca-sync', version = 'mattpocock/skill
     mkdirSync(join(bundle, 'skills', skill), { recursive: true })
     writeFileSync(join(bundle, 'skills', skill, 'SKILL.md'), `---\nname: ${skill}\ndescription: peer copy\n${extra}---\n\nPeer text.\n`)
   }
+  // Why a later date than any real copy: the peer holds the newer copy, so ours relies on its entry.
+  const revision = { repository: 'mattpocock/skills', commit: 'f'.repeat(40), date: '2099-01-01T00:00:00.000Z', sha256: 'f'.repeat(64) }
+  writeFileSync(join(bundle, 'revisions.json'), JSON.stringify(Object.fromEntries(Object.keys(skills).map((skill) => [skill, revision]))))
   writeFileSync(join(bundle, 'VERSION'), version)
   return bundle
 }
@@ -277,7 +280,9 @@ test('a skill shared with a peer plugin: relied on, handed over on remove, taken
   assert.match(summarize(removed), /claude: \d+ skills removed, grilling handed to grill-me-orca-sync/)
   for (const dir of [claude, codex]) {
     assert.equal(existsSync(join(dir, ours)), false)
-    assert.deepEqual(JSON.parse(readFileSync(join(dir, theirs), 'utf8')), { version: 'mattpocock/skills peer' })
+    const marker = JSON.parse(readFileSync(join(dir, theirs), 'utf8'))
+    assert.equal(marker.version, 'mattpocock/skills peer')
+    assert.equal(marker.convention, 1)
     assert.ok(readFileSync(join(dir, 'SKILL.md'), 'utf8').includes(`installed at \`${peer.split('\\').join('/')}\``))
   }
   assert.match(readFileSync(join(codex, 'agents', 'openai.yaml'), 'utf8'), /allow_implicit_invocation: false/)
